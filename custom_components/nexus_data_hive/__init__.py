@@ -1,4 +1,4 @@
-"""Nexus AP, a stand-alone local access point monitor."""
+"""Nexus Data Hive, a stand-alone local access point monitor."""
 
 import logging
 from datetime import timedelta
@@ -9,7 +9,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .reader import LoginFailed, read
 
-DOMAIN = "nexus_ap"
+DOMAIN = "nexus_data_hive"
 PLATFORMS = ["sensor", "device_tracker"]
 
 

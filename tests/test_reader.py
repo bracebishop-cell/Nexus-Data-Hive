@@ -1,4 +1,4 @@
-"""Standalone AP parsing and end-to-end topology fixtures. No LAN access."""
+"""Standalone AP parsing fixtures. No LAN access."""
 
 import importlib.util
 import unittest
@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace as Box
 
 spec = importlib.util.spec_from_file_location(
-    "reader", Path(__file__).resolve().parents[1] / "custom_components/nexus_ap/reader.py"
+    "reader", Path(__file__).resolve().parents[1] / "custom_components/nexus_data_hive/reader.py"
 )
 reader = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(reader)
