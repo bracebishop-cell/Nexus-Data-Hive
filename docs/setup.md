@@ -1,6 +1,30 @@
 # Setup and troubleshooting
 
 [Quick start](../README.md#quick-start) · [Sensor guide](entities.md)
+## One Hive, multiple sources
+
+Install Nexus Data Hive once. Under **Settings → Devices & services → Add integration**, select Nexus Data Hive once per source. Each connection has its own credentials and last successful poll. Hive works without Nexus Flow or separate vendor integrations. Use Flow 1.4.0 or newer for the map.
+
+### MikroTik RouterOS 7
+
+Use the router's private IPv4 address without a URL prefix. Use a dedicated read-only account with API access. API-SSL on 8729 requires a trusted certificate matching the address. For an isolated trusted LAN with standard API on 8728, select the unencrypted API checkbox. This sends credentials in clear text. Limit access to the Home Assistant host. No write rights are required.
+
+Hive checks RouterOS every 45 seconds. Rates need two samples. Port attributes include available speed, errors, drops and PoE. Resource and health sensors depend on model. Optional counts cover leases, neighbours, active PPP sessions, WireGuard peers, containers, queues, filter rules and Netwatch. A bound lease alone does not establish presence. Bridge learning can persist briefly after a client leaves.
+
+### TP-Link Deco
+
+Add the main Deco once per mesh with its final local web URL, admin username and owner password. Pause other Deco pollers first. Prefer trusted HTTPS. For a self-signed certificate use its independently verified SHA-256 fingerprint with HTTPS. A bare address selects unencrypted HTTP. Redirects are blocked.
+
+Hive reads the node and client lists every 45 seconds. Node trackers include available parent, signal, model, firmware and backhaul details. Client tracker attributes include attachment and traffic. A global client list does not prove which node serves a client. Wireless status, operating mode and performance depend on firmware.
+
+### Combined inventory
+
+In **Developer tools → Actions** run **nexus_data_hive.get_inventory** as an administrator. It reads saved observations without making network requests. It groups online stations and mesh nodes by MAC, preserves conflicting IP reports and lists source status separately. Private MAC randomisation can create separate records. Unavailable or stale reports are excluded after failure or expiry (150 seconds for MikroTik and Deco, 300 seconds for Huawei). Per-source Home Assistant trackers remain separate.
+
+Keep previous integrations disabled until you verify the results. Update manual entity references before uninstalling them. Flow prioritises the matching Hive router when loaded. Disable Flow's direct connection for a single Hive router to avoid start-up polling.
+
+## Huawei / TD Tech
+
 
 Use Home Assistant 2025.1 or later and a device with a compatible HiLink web API. Use version 1.0.1 or later for the `nexus_data_hive` domain. The 1.0.0 preview used a different folder.
 

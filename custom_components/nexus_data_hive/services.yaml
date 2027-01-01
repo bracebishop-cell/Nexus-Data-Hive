@@ -1,0 +1,3 @@
+get_inventory:
+  name: Get network inventory
+  description: Return current devices grouped by MAC address and the status of each Hive source without polling the network.

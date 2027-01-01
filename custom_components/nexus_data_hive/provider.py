@@ -1,0 +1,60 @@
+"""One local session per Hive config entry."""
+from contextlib import suppress
+from urllib.parse import urlsplit
+
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+from .deco.api import TplinkDecoApi
+from .deco.exceptions import LoginForbiddenException, LoginInvalidException
+from .deco.tls import normalize_tls_fingerprint
+from .reader import endpoint, LoginFailed, read
+from .observations import mesh_snapshot, router_snapshot
+from .routeros import fetch, plain_host
+
+LABELS = {"huawei":"Huawei / TD Tech", "deco":"TP-Link Deco", "mikrotik":"MikroTik"}
+
+
+def validate(data):
+    kind = data.get("provider", "huawei")
+    if kind == "mikrotik":
+        if not plain_host(data["host"]):
+            raise ValueError
+        return data["host"]
+    data["host"] = endpoint(data["host"])
+    if data.get("fingerprint"):
+        if not data["host"].startswith("https://"):
+            raise ValueError
+        data["fingerprint"] = normalize_tls_fingerprint(data["fingerprint"])
+    return urlsplit(data["host"]).hostname
+
+
+class Provider:
+    def __init__(self, hass, data):
+        self.hass = hass
+        self.data = data
+        self.kind = data.get("provider", "huawei")
+        self.api = None
+
+    async def poll(self, previous=None):
+        if self.kind == "huawei":
+            return await self.hass.async_add_executor_job(read, self.data)
+        if self.kind == "mikrotik":
+            tables = await self.hass.async_add_executor_job(fetch, self.data)
+            return router_snapshot(tables, previous)
+        if self.api is None:
+            pin = self.data.get("fingerprint") or None
+            self.api = TplinkDecoApi(
+                async_get_clientsession(self.hass), self.data["host"],
+                self.data["username"], self.data["password"], not pin,
+                timeout_error_retries=0, timeout_seconds=10, tls_fingerprint=pin,
+            )
+        try:
+            return await mesh_snapshot(self.api)
+        except (LoginForbiddenException, LoginInvalidException):
+            raise LoginFailed from None
+
+    async def close(self):
+        if self.api:
+            with suppress(Exception):
+                await self.api.async_logout()
+            self.api = None

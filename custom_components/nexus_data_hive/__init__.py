@@ -1,39 +1,56 @@
-"""Nexus Data Hive, a stand-alone local access point monitor."""
+"""Nexus Data Hive, local network data collection."""
 
 import logging
 from datetime import timedelta
+from time import time
+
+from homeassistant.core import SupportsResponse
+from homeassistant.helpers.service import async_register_admin_service
 
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .reader import LoginFailed, read
+from .inventory import inventory
+from .reader import LoginFailed
+from .provider import LABELS, Provider
 
 DOMAIN = "nexus_data_hive"
 PLATFORMS = ["sensor", "device_tracker"]
 
 
-class AccessPoint(DataUpdateCoordinator):
+async def async_setup(hass, config):
+    async def get_inventory(call):
+        return inventory(hass.config_entries.async_entries(DOMAIN), time())
+
+    async_register_admin_service(
+        hass, DOMAIN, "get_inventory", get_inventory, supports_response=SupportsResponse.ONLY
+    )
+    return True
+
+
+class HiveCoordinator(DataUpdateCoordinator):
     def __init__(self, hass, entry):
+        self.provider = Provider(hass, entry.data)
         super().__init__(
             hass,
             logging.getLogger(__name__),
             name=DOMAIN,
-            update_interval=timedelta(seconds=90),
+            update_interval=timedelta(seconds=90 if self.provider.kind == 'huawei' else 45),
         )
         self.entry = entry
         self.last_update_success_time = None
 
     async def _async_update_data(self):
         try:
-            result = await self.hass.async_add_executor_job(read, self.entry.data)
+            result = await self.provider.poll(self.data)
         except LoginFailed:
-            raise ConfigEntryAuthFailed("Check the AP login") from None
+            raise ConfigEntryAuthFailed("Check the device login") from None
         except Exception:
             raise UpdateFailed(
-                "No readable AP response. Check the address, certificate and web session."
+                "No readable device response. Check the address, certificate and web session."
             ) from None
-        self.last_update_success_time = result["last_updated"]
+        self.last_update_success_time = result.get("last_updated") or result["polled_at"]
         return result
 
     @property
@@ -41,20 +58,27 @@ class AccessPoint(DataUpdateCoordinator):
         return DeviceInfo(
             identifiers={(DOMAIN, self.entry.entry_id)},
             name=self.entry.title,
-            manufacturer="Huawei / TD Tech",
+            manufacturer=LABELS[self.provider.kind],
             model=self.data.get("model_name") or None,
             sw_version=self.data.get("sw_version") or None,
-            configuration_url=self.entry.data["host"],
+            configuration_url=self.entry.data["host"] if self.provider.kind != "mikrotik" else None,
         )
 
 
 async def async_setup_entry(hass, entry):
-    coordinator = AccessPoint(hass, entry)
-    await coordinator.async_config_entry_first_refresh()
+    coordinator = HiveCoordinator(hass, entry)
+    try:
+        await coordinator.async_config_entry_first_refresh()
+    except BaseException:
+        await coordinator.provider.close()
+        raise
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
 async def async_unload_entry(hass, entry):
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return False
+    await entry.runtime_data.provider.close()
+    return True

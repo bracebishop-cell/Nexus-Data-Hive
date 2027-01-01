@@ -12,3 +12,9 @@
 | Old automations stopped updating | Point them at the new entities. Keep the previous integration disabled until you have checked the replacement. |
 
 For [firmware reports](https://github.com/bracebishop-cell/Nexus-Data-Hive/issues/new/choose), include your model, firmware, operating mode and association state. Remove IP addresses, MAC addresses, SSIDs, serial numbers, passwords, cookies and tokens.
+
+## Router and mesh connections
+
+- If RouterOS fails, confirm the IP, API service and read permissions. Ports 8728 and 8729 use different transports. Missing optional tables do not require enabling write access.
+- If Deco fails, use the main unit and the final URL. Pause other web sessions. Verify any HTTPS fingerprint independently. A mesh-only result means the firmware could not provide reliable per-node lists.
+- If a client appears twice, compare its MAC on both trackers. Run the combined inventory action to see a single record per MAC. Change saved automations manually when replacing vendor entities.

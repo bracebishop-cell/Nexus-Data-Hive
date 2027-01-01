@@ -2,44 +2,82 @@
   "title": "Nexus Data Hive",
   "config": {
     "step": {
-      "user": {
-        "title": "Connect a Huawei access point",
-        "description": "Enter the AP's private LAN address. Prefer HTTPS with a trusted certificate. Plain HTTP is unencrypted. Use the local web login. Pause other Huawei polling integrations to avoid session conflicts.",
-        "data": {
-          "host": "AP address or URL",
-          "username": "Web username",
-          "password": "Web password"
-        }
-      },
       "reauth_confirm": {
-        "title": "Connect a Huawei access point",
-        "description": "Enter the AP's private LAN address. Prefer HTTPS with a trusted certificate. Plain HTTP is unencrypted. Use the local web login. Pause other Huawei polling integrations to avoid session conflicts.",
+        "title": "Update connection",
+        "description": "Enter the same device and its local credentials. Plain API and HTTP are unencrypted.",
         "data": {
-          "host": "AP address or URL",
-          "username": "Web username",
-          "password": "Web password"
+          "host": "Private IPv4 address or web URL",
+          "username": "Username",
+          "password": "Password",
+          "plain_api": "Use unencrypted RouterOS API on port 8728 (trusted LAN only)",
+          "fingerprint": "HTTPS certificate SHA-256 fingerprint (optional)"
         }
       },
       "reconfigure": {
+        "title": "Update connection",
+        "description": "Enter the same device and its local credentials. Plain API and HTTP are unencrypted.",
+        "data": {
+          "host": "Private IPv4 address or web URL",
+          "username": "Username",
+          "password": "Password",
+          "plain_api": "Use unencrypted RouterOS API on port 8728 (trusted LAN only)",
+          "fingerprint": "HTTPS certificate SHA-256 fingerprint (optional)"
+        }
+      },
+      "huawei": {
         "title": "Connect a Huawei access point",
         "description": "Enter the AP's private LAN address. Prefer HTTPS with a trusted certificate. Plain HTTP is unencrypted. Use the local web login. Pause other Huawei polling integrations to avoid session conflicts.",
         "data": {
           "host": "AP address or URL",
           "username": "Web username",
           "password": "Web password"
+        }
+      },
+      "user": {
+        "title": "Choose a network device",
+        "menu_options": {
+          "huawei": "Huawei / TD Tech",
+          "mikrotik": "MikroTik RouterOS",
+          "deco": "TP-Link Deco"
+        }
+      },
+      "deco": {
+        "title": "TP-Link Deco",
+        "description": "Enter the main Deco URL, admin and owner password. Pause other Deco polling. Use trusted HTTPS or an independently verified certificate fingerprint. HTTP is unencrypted.",
+        "data": {
+          "host": "Private IPv4 address or web URL",
+          "username": "Username",
+          "password": "Password",
+          "fingerprint": "HTTPS certificate SHA-256 fingerprint (optional)"
+        }
+      },
+      "mikrotik": {
+        "title": "MikroTik RouterOS",
+        "description": "Enter a private IPv4 address without a scheme and a read-only API account. API-SSL uses a trusted certificate on port 8729. Plain API sends credentials unencrypted.",
+        "data": {
+          "host": "Private IPv4 address or web URL",
+          "username": "Username",
+          "password": "Password",
+          "plain_api": "Use unencrypted RouterOS API on port 8728 (trusted LAN only)"
         }
       }
     },
     "error": {
-      "address": "Use a private IPv4 address, optionally with http:// or https:// and a port.",
+      "address": "Check the private IPv4 address, protocol and optional fingerprint.",
       "invalid_auth": "Login rejected or locked. Check the credentials and wait before retrying.",
-      "cannot_connect": "No compatible response. Check the AP web address, certificate and active sessions."
+      "cannot_connect": "Check the device type, address, API permissions, certificate and active sessions."
     },
     "abort": {
-      "already_configured": "This AP is already configured.",
-      "different_device": "The MAC belongs to a different AP.",
+      "already_configured": "This device is already configured.",
+      "different_device": "This is a different device.",
       "reauth_successful": "Login updated.",
       "reconfigure_successful": "Settings updated."
+    }
+  },
+  "services": {
+    "get_inventory": {
+      "name": "Get network inventory",
+      "description": "Return current devices grouped by MAC address and the status of each Hive source."
     }
   }
 }

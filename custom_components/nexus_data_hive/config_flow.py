@@ -1,4 +1,4 @@
-"""Validate a single AP locally before saving."""
+"""Validate one local network data source before saving."""
 
 from urllib.parse import urlsplit
 
@@ -11,14 +11,26 @@ from homeassistant.helpers.selector import (
 )
 
 from . import DOMAIN
-from .reader import LoginFailed, endpoint, read
+from .reader import LoginFailed
+from .provider import LABELS, Provider, validate
 
 
 class NexusDataHiveFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
     async def async_step_user(self, user_input=None):
-        return await self.form("user", user_input)
+        if user_input is not None:
+            return await self.form("huawei", user_input)
+        return self.async_show_menu(step_id="user", menu_options=list(LABELS))
+
+    async def async_step_huawei(self, user_input=None):
+        return await self.form("huawei", user_input)
+
+    async def async_step_deco(self, user_input=None):
+        return await self.form("deco", user_input)
+
+    async def async_step_mikrotik(self, user_input=None):
+        return await self.form("mikrotik", user_input)
 
     async def async_step_reauth(self, entry_data):
         return await self.async_step_reauth_confirm()
@@ -30,33 +42,41 @@ class NexusDataHiveFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return await self.form("reconfigure", user_input, self._get_reconfigure_entry())
 
     async def form(self, step, values, entry=None):
+        kind = entry.data.get("provider", "huawei") if entry else step
         errors = {}
         if values is not None:
             try:
-                values["host"] = endpoint(values["host"])
+                values["provider"] = kind
+                ip = validate(values)
             except ValueError:
                 errors["base"] = "address"
             else:
                 try:
-                    data = await self.hass.async_add_executor_job(read, values)
+                    provider = Provider(self.hass, values)
+                    try:
+                        data = await provider.poll()
+                    finally:
+                        await provider.close()
                 except LoginFailed:
                     errors["base"] = "invalid_auth"
                 except Exception:
                     errors["base"] = "cannot_connect"
                 else:
-                    ip = urlsplit(values["host"]).hostname
-                    uid = data["mac"] or ip
+                    uid = data.get("mac") or ip
+                    if kind != "huawei":
+                        uid = kind + ":" + uid
                     if any(
                         e.entry_id != getattr(entry, "entry_id", None)
-                        and urlsplit(e.data["host"]).hostname == ip
+                        and e.data.get("provider", "huawei") == kind
+                        and (urlsplit(e.data["host"]).hostname or e.data["host"]) == ip
                         for e in self._async_current_entries()
                     ):
                         return self.async_abort(reason="already_configured")
                     if entry:
                         if (
                             entry.data.get("ap_mac")
-                            and data["mac"]
-                            and data["mac"] != entry.data["ap_mac"]
+                            and data.get("mac")
+                            and data.get("mac") != entry.data["ap_mac"]
                         ):
                             return self.async_abort(reason="different_device")
                         return self.async_update_reload_and_abort(
@@ -64,7 +84,9 @@ class NexusDataHiveFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         )
                     await self.async_set_unique_id(uid)
                     self._abort_if_unique_id_configured()
-                    values["ap_mac"] = data["mac"]
+                    values["ap_mac"] = data.get("mac")
+                    if kind != "huawei":
+                        return self.async_create_entry(title=LABELS[kind]+" · "+ip, data=values)
                     # Carry the original map key across removal of an older provider.
                     from .reader import mac
 
@@ -94,6 +116,10 @@ class NexusDataHiveFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     vol.Required(
                         "username", default=prev.get("username", "admin")
                     ): vol.All(str, vol.Length(min=1)),
+                    **({vol.Required("plain_api", default=prev.get("plain_api", False)): bool}
+                       if kind == "mikrotik" else {}),
+                    **({vol.Optional("fingerprint", default=prev.get("fingerprint", "")): str}
+                       if kind == "deco" else {}),
                     vol.Required("password"): TextSelector(
                         TextSelectorConfig(type=TextSelectorType.PASSWORD)
                     ),

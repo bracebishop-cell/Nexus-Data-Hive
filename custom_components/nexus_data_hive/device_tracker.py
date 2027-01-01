@@ -1,4 +1,4 @@
-"""Only report wireless associations, never every host on a bridged LAN."""
+"""Track provider observations with stable per-source MAC identifiers."""
 
 from homeassistant.components.device_tracker import ScannerEntity, SourceType
 from homeassistant.core import callback
@@ -77,11 +77,14 @@ class Client(CoordinatorEntity, ScannerEntity):
 
     @property
     def is_connected(self):
-        return bool(self.current)
+        return bool(self.current) and self.current.get("connected", True)
 
     @property
     def extra_state_attributes(self):
         x = self.current
+        if self.coordinator.provider.kind != "huawei":
+            return {**x.get("attrs", {}), "mac": self.address,
+                    "rssi": x.get("Rssi"), "evidence": x.get("Evidence")}
         return {
             "interface_type": "Wireless",
             "associated_ssid": x.get("AssociatedSsid"),

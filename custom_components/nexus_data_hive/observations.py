@@ -1,0 +1,168 @@
+"""Normalise device reports. Do not infer presence from a DHCP lease alone."""
+from datetime import datetime, timezone
+from math import isfinite
+from time import monotonic
+
+from .reader import mac, clean
+from .deco.exceptions import LoginInvalidException, LoginForbiddenException
+from . import routeros
+
+
+def number(v, divisor=1):
+    try:
+        n = float(v) / divisor
+        return round(n, 3) if isfinite(n) else None
+    except (ValueError, TypeError, ZeroDivisionError):
+        return None
+
+
+def snapshot(model, version, readings, stations, complete=True):
+    return dict(model_name=model, sw_version=version, readings=readings,
+                stations=stations, tables=["wlan"] if complete else [],
+                polled_at=datetime.now(timezone.utc), station_count=len(stations))
+
+
+def router_snapshot(tables, previous=None):
+    now = monotonic()
+    if previous:
+        routeros.sample_rates(previous["router_tables"], tables, now - previous["sample"])
+    system = tables["resource"][0]
+    readings = {}
+
+    def add(key, name, value, unit=None, attrs=None):
+        if value is not None:
+            readings[key] = (name, value, unit, attrs or {})
+
+    add("system_cpu_load", "CPU load", number(system.get("cpu-load")), "%")
+    add("system_uptime", "Router uptime", system.get("uptime"))
+    for key, label in (("memory", "Memory"), ("hdd-space", "Storage")):
+        total, free = (number(system.get(prefix + key)) for prefix in ("total-", "free-"))
+        if total and free is not None:
+            add("system_" + key + "_usage", label + " usage", round(100*(1-free/total), 1), "%")
+    for item in tables.get("health", []):
+        name = item.get("name")
+        if name:
+            add("system_" + name, name.replace("-", " ").title(), number(item.get("value")),
+                {"C": "°C", "V": "V", "W": "W", "rpm": "rpm"}.get(item.get("type")))
+    active = {str(r["immediate-gw"]).split("%")[-1] for r in tables.get("routes", [])
+              if routeros.yes(r.get("active")) and r.get("immediate-gw")}
+    if len(active) == 1:
+        add("active_wan", "Active WAN", next(iter(active)))
+    for r in tables.get("ports", []):
+        name = r.get("name")
+        if not name:
+            continue
+        key = r.get("default-name") or name
+        attrs = {k.replace("-", "_"): v for k, v in r.items() if not k.startswith(".")}
+        if "running" in r:
+            add("port_"+key, name+" link", "Up" if routeros.yes(r["running"]) else "Down", None, attrs)
+        for side in ("rx", "tx"):
+            rate = r.get(side+"_rate")
+            if rate:
+                add("traffic_"+side+"_"+key, name+" "+side.upper(), rate[0], "Mbps", {"name": name})
+    for table, label in (("leases","Bound leases"),("neighbors","Neighbours"),("vpn","Enabled WireGuard peers"),
+                         ("containers","Running containers"),("netwatch","Netwatch down"),("ppp","Active PPP sessions"),
+                         ("queues","Enabled queues"),("firewall","Enabled filter rules")):
+        if table in tables:
+            status = {"leases":"bound","containers":"running","netwatch":"down"}.get(table)
+            add(table, label, sum(1 for r in tables[table] if not routeros.yes(r.get("disabled"))
+                                  and (not status or r.get("status")==status)))
+    stations=[]
+    for address, h in routeros.normalize(tables).items():
+        if h.get("online") or h.get("bridge_port"):
+            stations.append(dict(MacAddress=mac(address), HostName=h.get("hostname"), IpAddress=h.get("ip"),
+                                 Rssi=h.get("signal"), Evidence=", ".join(h["sources"]),
+                                 attrs={"interface":h.get("wifi") or h.get("bridge_port") or h.get("arp_interface"),
+                                        "connection_type":"Wi-Fi" if h.get("wifi") else None,
+                                        "bridge_port":h.get("bridge_port"),"vlan":h.get("vlan")}))
+    result=snapshot(system.get("board-name"),system.get("version"),readings,stations,
+                    any(k in tables for k in ("bridge","arp","wifi","wireless")))
+    return dict(result, router_tables=tables, sample=now)
+
+
+async def mesh_snapshot(api):
+    nodes = await api.async_list_devices()
+    master = next(n for n in nodes if n.get("role")=="master" and mac(n.get("mac")))
+    parents = {n["device_id"]:mac(n.get("mac")) for n in nodes if n.get("device_id")}
+    devices, clients, readings = {}, {}, {}
+    online = []
+    for n in nodes:
+        key = mac(n.get("mac"))
+        if not key:
+            continue
+        active = n is master or n.get("group_status")=="connected"
+        if active:
+            online.append(n)
+        signal = n.get("signal_level") or {}
+        attrs = dict(device_type="deco", master=n is master, connection_type=n.get("connection_type"),
+                     parent_mac=parents.get(n.get("parent_device_id")), deco_model=n.get("device_model"),
+                     firmware=n.get("software_ver"), internet=n.get("inet_status"),
+                     signal_band5=signal.get("band5"), signal_band2_4=signal.get("band2_4"),
+                     backhaul_speed=n.get("backhual_speed"), bssid_5g=n.get("bssid_5g"))
+        devices[key]=dict(MacAddress=key, HostName=clean(n.get("custom_nickname") or n.get("nickname") or n.get("device_model")),
+                          IpAddress=n.get("device_ip"), connected=active, attrs=attrs)
+    complete=True
+    sightings=[]
+    for n in online:
+        try:
+            rows=await api.async_list_clients(n["mac"], timeout_error_retries=0)
+            sightings.extend((mac(n["mac"]),r) for r in rows)
+        except (LoginInvalidException, LoginForbiddenException):
+            raise
+        except Exception:
+            complete=False
+            break
+    if not complete:
+        sightings=[(None,r) for r in await api.async_list_clients()]
+    for parent,r in sightings:
+        key=mac(r.get("mac"))
+        if not key or key in devices or r.get("online") in (False, "offline", "0", "false"):
+            continue
+        link=r.get("connection_type")
+        if key in clients:
+            old=clients[key]["attrs"]
+            if old["connection_type"]==link and old["deco_mac"]!=parent:
+                old["deco_mac"]=None
+                continue
+            if old["connection_type"] in ("band2_4","band5","band6"):
+                continue
+        clients[key]=dict(MacAddress=key,HostName=clean(r.get("name")),IpAddress=r.get("ip"),
+            attrs=dict(device_type="client", deco_mac=parent, connection_type=link, interface=r.get("interface"),
+                       down_kilobytes_per_s=number(r.get("down_speed"),8), up_kilobytes_per_s=number(r.get("up_speed"),8)))
+    readings["nodes"]=("Online mesh nodes",len(online),None,{"total":len(devices)})
+    readings["coverage"]=("Client location","Per node" if complete else "Mesh only",None,{})
+    for direction in ("down","up"):
+        rates=[r["attrs"][direction+"_kilobytes_per_s"] for r in clients.values()]
+        if all(v is not None for v in rates):
+            readings["total_"+direction]=("Client "+direction+"load",round(sum(rates)*.008,3),"Mbps",{})
+    try:
+        perf=(await api.async_get_performance())["result"]
+        for key,label in (("cpu_usage","CPU load"),("mem_usage","Memory usage")):
+            value=number(perf.get(key),.01)
+            if value is not None:
+                readings[key]=(label,value,"%",{})
+    except (LoginInvalidException, LoginForbiddenException):
+        raise
+    except Exception:
+        pass  # Optional on older firmware.
+    try:
+        mode = await api.async_get_operating_mode()
+        readings["mode"] = ("Operating mode", mode, None, {})
+        config = await api.async_get_wireless("wlan")
+        for band, group in config.items():
+            if not band.startswith("band") and band != "iot":
+                continue
+            for section in ("host", "guest"):
+                flag = (group.get(section) or {}).get("enable")
+                if flag is not None:
+                    enabled = str(flag).lower() in ("true","1","on","enable","enabled")
+                    readings[f"wifi_{band}_{section}"] = (
+                        f"{band} {section} Wi-Fi", "On" if enabled else "Off", None, {}
+                    )
+    except (LoginInvalidException, LoginForbiddenException):
+        raise
+    except Exception:
+        pass  # Wireless status is optional and never retained as raw configuration.
+    out=snapshot(master.get("device_model"),master.get("software_ver"),readings,list(devices.values())+list(clients.values()))
+    out.update(station_count=len(clients),mac=mac(master["mac"]))
+    return out
