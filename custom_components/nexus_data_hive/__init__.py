@@ -13,7 +13,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from .inventory import inventory
+from .inventory import inventory, source_snapshot
 from .monitoring import NetworkSession
 from .reader import LoginFailed
 from .provider import LABELS, Provider
@@ -46,6 +46,10 @@ class HiveCoordinator(DataUpdateCoordinator):
         )
         self.entry = entry
         self.last_update_success_time = None
+
+    def network_snapshot(self, now):
+        """Return local evidence for Flow without requesting another poll."""
+        return source_snapshot(self.entry, self, now)
 
     async def _async_update_data(self):
         try:

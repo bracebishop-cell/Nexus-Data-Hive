@@ -93,7 +93,7 @@ class FocusChecks:
                 if len(samples) == 3:
                     self.shared.recent[key] = dict(
                         latency=round(sum(samples)/3, 2), loss=0, ip=ip,
-                        ts=int(time()), automatic=True, focused=True,
+                        ts=int(time()), last_reply=int(time()), automatic=True, focused=True,
                     )
                     self.shared.attempts[key] = monotonic()
             else:
@@ -101,6 +101,27 @@ class FocusChecks:
             return result
         finally:
             self.running.discard(ip)
+
+
+async def confirmed_measurement(ip, current):
+    """Retry total loss twice. Local ICMP errors are never evidence of an outage."""
+    for attempt in range(1, 4):
+        if not current():
+            return None
+        result = await measure(ip, 3)
+        if result.get("loss") != 100 or result.get("error"):
+            break
+    if not current():
+        return None
+    return dict(result, attempts=attempt, ip=ip, ts=int(time()))
+
+
+def with_reply(result, previous):
+    if result.get("latency") is not None:
+        result["last_reply"] = result["ts"]
+    elif previous and previous.get("ip") == result["ip"] and previous.get("last_reply"):
+        result["last_reply"] = previous["last_reply"]
+    return result
 
 
 class Probes:
@@ -135,12 +156,15 @@ class Probes:
                 async with pool:
                     if self.targets.get(key) != path:
                         return
+                    if self.attempts.get(key, -1) > now:
+                        return
                     self.attempts[key] = now
-                    result = await measure(path[0], 3)
-                    if self.targets.get(key) == path and self.attempts.get(key) == now:
-                        self.recent[key] = dict(
-                            result, ip=path[0], ts=int(time()), automatic=True
-                        )
+                    result = await confirmed_measurement(
+                        path[0], lambda: self.targets.get(key) == path and self.attempts.get(key) == now
+                    )
+                    if result is not None:
+                        result["automatic"] = True
+                        self.recent[key] = with_reply(result, self.recent.get(key))
 
             await asyncio.gather(*(read(k, self.targets[k]) for k in due))
         finally:
@@ -188,8 +212,9 @@ class Probes:
 
             async def read(k, ip):
                 async with pool:
-                    info = await measure(ip, 3)
-                    self.results[k] = dict(info, ip=ip, ts=int(time()))
+                    info = await confirmed_measurement(ip, lambda: (k, ip) in targets)
+                    if info is not None:
+                        self.results[k] = with_reply(info, self.results.get(k))
 
             targets = [
                 (k, o["ip"])

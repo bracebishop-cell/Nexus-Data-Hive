@@ -45,3 +45,7 @@ For [firmware reports](https://github.com/bracebishop-cell/Nexus-Data-Hive/issue
 ## Shared monitoring with Nexus Flow 1.5.0
 
 Hive 1.2.0 provides the monitoring session. Flow supplies the selected devices and saved monitoring preferences. Existing choices for SNMP, DNS, link checks, WAN diagnostics and traffic exports are preserved. Optional services remain opt-in. The session follows the loaded Flow integration and ends when Flow unloads. The three vendor connections and combined inventory run independently of that session.
+
+### Link checks
+
+Each check sends three pings. If none reply, Hive retries up to twice before publishing total loss. A local ICMP error stops retries. The last reply time applies to the current monitored path and resets when the automatic path changes.

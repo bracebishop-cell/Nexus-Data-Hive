@@ -20,3 +20,5 @@ For [firmware reports](https://github.com/bracebishop-cell/Nexus-Data-Hive/issue
 - If a client appears twice, compare its MAC on both trackers. Run the combined inventory action to see a single record per MAC. Change saved automations manually when replacing vendor entities.
 
 For paired monitoring use Flow 1.5.0 and Hive 1.2.0 together. Restart Home Assistant after updating both. Check the individual source timestamps before checking the dashboard. Disable the separate Flow API login once Hive has your router.
+
+A missing ICMP reply can also mean the client is asleep or blocking ping. Check the recorded last reply and physical interface status separately. Source readings expire after 150 seconds for Deco and MikroTik or 300 seconds for Huawei.

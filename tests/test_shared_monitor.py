@@ -36,3 +36,25 @@ class SharedTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(probes, "measure", AsyncMock(return_value={"latency":4,"loss":0})) as read:
             await shared.run_auto()
             read.assert_awaited_once_with("192.168.5.3", 3)
+
+    async def test_retry_and_last_success(self):
+        shared = probes.Probes()
+        shared.targets = {"ap": ("192.168.5.2",)}
+        miss = {"latency":None, "loss":100}
+        ok = {"latency":7, "loss":0}
+        with patch.object(probes, "measure", AsyncMock(side_effect=[miss, ok, miss, miss, miss])):
+            await shared.run_auto()
+            first = shared.recent["ap"]
+            self.assertEqual((first["attempts"], first["loss"]), (2, 0))
+            shared.attempts.clear()
+            await shared.run_auto()
+            last = shared.recent["ap"]
+            self.assertEqual((last["attempts"], last["loss"]), (3, 100))
+            self.assertEqual(last["last_reply"], first["ts"])
+
+    async def test_local_error_and_cancel(self):
+        with patch.object(probes, "measure", AsyncMock(return_value={"error":"unavailable"})) as read:
+            result = await probes.confirmed_measurement("192.168.5.2", lambda: True)
+            self.assertNotIn("loss", result)
+            self.assertIsNone(await probes.confirmed_measurement("192.168.5.2", lambda: False))
+            self.assertEqual(read.await_count, 1)

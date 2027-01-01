@@ -105,3 +105,12 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("containers", tables)
         self.assertEqual(api.query[0], "/ip/route/print")
         self.assertIn("?dst-address=0.0.0.0/0", api.query[1])
+
+    def test_snapshot_expires_and_hides_unloaded_sources(self):
+        entry = Box(data={"provider":"mikrotik"}, state=Box(name="LOADED"))
+        co = Box(last_update_success=True, data={"polled_at":datetime.fromtimestamp(1000, timezone.utc),
+                                                "router_tables":{"ports":[{}]}, "stations":[{}]})
+        self.assertTrue(inventory.source_snapshot(entry,co,1150)["current"])
+        self.assertFalse(inventory.source_snapshot(entry,co,1151)["stations"])
+        entry.state = "not_loaded"
+        self.assertFalse(inventory.source_snapshot(entry,co,1100)["router_tables"])
