@@ -216,3 +216,33 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         data = await observations.mesh_snapshot(Local())
         self.assertEqual(data["station_count"], 1)
         self.assertEqual(data["stations"][-1]["attrs"]["deco_mac"], SAT)
+
+    async def test_failed_first_node_does_not_hide_satellite(self):
+        class Partial(Mesh):
+            async def async_list_clients(self, addr=None, **kw):
+                if addr == MASTER:
+                    raise TimeoutError
+                return await super().async_list_clients(addr)
+
+        result = await observations.mesh_snapshot(Partial())
+        self.assertEqual(result["stations"][-1]["attrs"]["deco_mac"], SAT)
+
+    def test_radio_and_attachment_conflicts(self):
+        nodes = [{"role":"master","mac":MASTER,"bssid_5g":CLIENT},
+                 {"mac":SAT,"bssid_sta_5g":CLIENT}]
+        self.assertEqual(observations._uplinks(nodes), {SAT:MASTER})
+        nodes[1]["connection_type"] = ["wired"]
+        self.assertFalse(observations._uplinks(nodes))
+        rows = [(MASTER, {"mac":CLIENT,"connection_type":"band5"}),
+                (SAT, {"mac":CLIENT,"connection_type":"band2_4"})]
+        for sample in (rows, rows[::-1]):
+            parent, row = next(observations._attachments(sample))
+            self.assertIsNone(parent)
+            self.assertNotIn("connection_type", row)
+        rows[1][1]["connection_type"] = "wired"
+        self.assertEqual(next(observations._attachments(rows))[0], MASTER)
+
+    def test_capsman(self):
+        snap = observations.router_snapshot({"resource":[{}], "capsman":[
+            {"mac-address":CLIENT, "interface":"cap1", "rx-signal":-55}]})
+        self.assertEqual(snap["stations"][0]["Rssi"], -55)

@@ -28,3 +28,7 @@ A missing ICMP reply can also mean the client is asleep or blocking ping. Check 
 Update Hive to 1.2.2 or later, restart Home Assistant and keep the existing entry. Pause competing Deco integrations or web sessions. Check Last successful poll and Client location. Per node means individual units responded. Mesh only means clients were returned without reliable location. Hive waits five minutes before trying individual nodes again. Partial or Unavailable means the scan was incomplete. The next regular poll retries.
 
 The main node list has a 15-second limit. Client discovery has a separate 12-second budget plus up to six seconds for a mesh-wide fallback. Optional diagnostics have six seconds. An external cancellation during shutdown or reload still stops the task. If the entry repeatedly fails before the node list loads, check the main unit's local address, authentication and certificate settings.
+
+### Missing client locations
+
+Mixed coverage means several lists contributed. When multiple radios report the same client with equal confidence, Hive leaves its location unknown until they agree. Check again after the next poll.

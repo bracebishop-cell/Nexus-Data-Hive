@@ -77,7 +77,7 @@ def router_snapshot(tables, previous=None):
                                         "connection_type":"Wi-Fi" if h.get("wifi") else None,
                                         "bridge_port":h.get("bridge_port"),"vlan":h.get("vlan")}))
     result=snapshot(system.get("board-name"),system.get("version"),readings,stations,
-                    any(k in tables for k in ("bridge","arp","wifi","wireless")))
+                    any(k in tables for k in ("bridge","arp","wifi","wireless","capsman")))
     return dict(result, router_tables=tables, sample=now)
 
 
@@ -96,18 +96,25 @@ async def _client_list(api, online, retry_after):
     sightings = []
     complete = False
     if monotonic() >= retry_after:
-        try:
-            async with asyncio.timeout(DECO_CLIENTS_TIMEOUT):
-                for node in online:
+        deadline = monotonic() + DECO_CLIENTS_TIMEOUT
+        successes = 0
+        for index, node in enumerate(online):
+            budget = (deadline - monotonic()) / (len(online) - index)
+            if budget <= 0:
+                break
+            try:
+                async with asyncio.timeout(budget):
                     rows = await api.async_list_clients(node["mac"], timeout_error_retries=0)
-                    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
-                        raise ValueError("Invalid client list")
-                    sightings.extend((mac(node["mac"]), row) for row in rows)
-            complete = True
-        except (LoginInvalidException, LoginForbiddenException):
-            raise
-        except Exception:
-            retry_after = monotonic() + 300
+                if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+                    continue
+                sightings.extend((mac(node["mac"]), row) for row in rows)
+                successes += 1
+            except (LoginInvalidException, LoginForbiddenException):
+                raise
+            except Exception:
+                continue
+        complete = successes == len(online)
+        retry_after = 0 if complete or sightings else monotonic() + 300
     try:
         async with asyncio.timeout(DECO_GLOBAL_TIMEOUT):
             rows = await api.async_list_clients(timeout_error_retries=0)
@@ -130,11 +137,69 @@ async def _client_list(api, online, retry_after):
         return sightings, "Partial" if sightings else "Unavailable", 0
 
 
+def _uplinks(nodes):
+    """Follow explicit IDs or unambiguous wireless backhaul radios."""
+    peers = {mac(n["mac"]): n for n in nodes}
+    links = {}
+    for addr, n in peers.items():
+        if n.get("role") == "master":
+            continue
+        target = str(n.get("parent_device_id") or "").strip()
+        matches = {k for k, peer in peers.items() if target and
+                   str(peer.get("device_id") or "").strip() == target}
+        if not matches and not any(x in str(n.get("connection_type")).lower()
+                                   for x in ("wired", "ethernet", "lan")):
+            exact, similar = set(), set()
+            for band in ("2g", "5g"):
+                sta = mac(n.get("bssid_sta_" + band))
+                if not sta:
+                    continue
+                for key, peer in peers.items():
+                    radio = mac(peer.get("bssid_" + band))
+                    if key != addr and radio and radio[2:] == sta[2:]:
+                        (exact if radio == sta else similar).add(key)
+            matches = exact or similar
+        if len(matches) == 1 and addr not in matches:
+            links[addr] = matches.pop()
+    for start in list(links):
+        path = []
+        while start in links:
+            if start in path:
+                for key in path[path.index(start):]:
+                    del links[key]
+                break
+            path.append(start)
+            start = links[start]
+    return links
+
+
+def _attachments(sightings):
+    """Resolve each MAC independently of API response order."""
+    groups = {}
+    for parent, row in sightings:
+        key = mac(row.get("mac"))
+        if not key or not _online(row):
+            continue
+        medium = str(row.get("connection_type")).lower()
+        rank = (str(row.get("online")).lower() in ("true", "1", "online"),
+                2 if medium.startswith("band") else int(medium == "wired"))
+        groups.setdefault(key, []).append((rank, parent, row))
+    for items in groups.values():
+        best = max(score for score, _, _ in items)
+        winners = [(p, r) for score, p, r in items if score == best]
+        parent, row = min(winners, key=lambda item: item[0] or "")
+        if len({p for p, _ in winners}) > 1:
+            parent, row = None, row.copy()
+            for field in ("connection_type", "interface"):
+                if any(r.get(field) != row.get(field) for _, r in winners):
+                    row.pop(field, None)
+        yield parent, row
+
+
 async def mesh_snapshot(api, *, discovery_only=False, previous=None):
     async with asyncio.timeout(DECO_NODES_TIMEOUT):
         nodes = await api.async_list_devices()
     master = next(n for n in nodes if n.get("role")=="master" and mac(n.get("mac")))
-    parents = {n["device_id"]:mac(n.get("mac")) for n in nodes if n.get("device_id")}
     devices, clients, readings = {}, {}, {}
     online = []
     for n in nodes:
@@ -146,12 +211,14 @@ async def mesh_snapshot(api, *, discovery_only=False, previous=None):
             online.append(n)
         signal = n.get("signal_level") or {}
         attrs = dict(device_type="deco", master=n is master, connection_type=n.get("connection_type"),
-                     parent_mac=parents.get(n.get("parent_device_id")), deco_model=n.get("device_model"),
+                     parent_mac=None, deco_model=n.get("device_model"),
                      firmware=n.get("software_ver"), internet=n.get("inet_status"),
                      signal_band5=signal.get("band5"), signal_band2_4=signal.get("band2_4"),
                      backhaul_speed=n.get("backhaul_speed", n.get("backhual_speed")), bssid_5g=n.get("bssid_5g"))
         devices[key]=dict(MacAddress=key, HostName=clean(n.get("custom_nickname") or n.get("nickname") or n.get("device_model")),
                           IpAddress=n.get("device_ip"), connected=active, attrs=attrs)
+    for child, parent in _uplinks(online).items():
+        devices[child]["attrs"]["parent_mac"] = parent
     readings["nodes"] = ("Online mesh nodes", len(online), None, {"total": len(devices)})
     out = snapshot(master.get("device_model"), master.get("software_ver"),
                    readings, list(devices.values()), complete=False)
@@ -165,18 +232,11 @@ async def mesh_snapshot(api, *, discovery_only=False, previous=None):
     )
     out["retry_per_node"] = retry_after
     readings["coverage"] = ("Client location", coverage, None, {})
-    for parent,r in sightings:
+    for parent,r in _attachments(sightings):
         key=mac(r.get("mac"))
         if not key or key in devices or not _online(r):
             continue
         link=r.get("connection_type")
-        if key in clients:
-            old=clients[key]["attrs"]
-            if old["connection_type"]==link and old["deco_mac"]!=parent:
-                old["deco_mac"]=None
-                continue
-            if old["connection_type"] in ("band2_4","band5","band6"):
-                continue
         clients[key]=dict(MacAddress=key,HostName=clean(r.get("name")),IpAddress=r.get("ip"),
             attrs=dict(device_type="client", deco_mac=parent, connection_type=link, interface=r.get("interface"),
                        down_kilobytes_per_s=number(r.get("down_speed"),8), up_kilobytes_per_s=number(r.get("up_speed"),8)))

@@ -53,3 +53,7 @@ Each check sends three pings. If none reply, Hive retries up to twice before pub
 ### Deco startup in 1.2.2
 
 The node list loads first. Client location shows Loading until the first background scan completes. Connected clients and traffic totals can be unknown during this time. The normal polling interval remains 45 seconds.
+
+### Client discovery
+
+Allow the first background poll to finish after setup. Hive combines individual Deco responses with mesh-wide observations. RouterOS CAPsMAN registration data is optional and read-only.
