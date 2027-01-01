@@ -87,9 +87,14 @@ DECO_GLOBAL_TIMEOUT = 6
 DECO_METRICS_TIMEOUT = 6
 
 
+def _online(row):
+    return str(row.get("online", True)).lower() not in ("offline", "0", "false", "disconnected")
+
+
 async def _client_list(api, online, retry_after):
     """Bound the entire sweep, including any internal session renewals."""
     sightings = []
+    complete = False
     if monotonic() >= retry_after:
         try:
             async with asyncio.timeout(DECO_CLIENTS_TIMEOUT):
@@ -98,7 +103,7 @@ async def _client_list(api, online, retry_after):
                     if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
                         raise ValueError("Invalid client list")
                     sightings.extend((mac(node["mac"]), row) for row in rows)
-            return sightings, "Per node", 0
+            complete = True
         except (LoginInvalidException, LoginForbiddenException):
             raise
         except Exception:
@@ -108,10 +113,19 @@ async def _client_list(api, online, retry_after):
             rows = await api.async_list_clients(timeout_error_retries=0)
             if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
                 raise ValueError("Invalid mesh client list")
-            return [(None, row) for row in rows], "Mesh only", retry_after
+            # A successful per-node sweep can still omit online clients.
+            located = {mac(row.get("mac")) for _, row in sightings if _online(row)}
+            extras = [(None, row) for row in rows
+                      if _online(row) and mac(row.get("mac")) and mac(row.get("mac")) not in located]
+            coverage = "Mesh only" if not located and not complete else (
+                "Mixed" if extras or not complete else "Per node"
+            )
+            return sightings + extras, coverage, retry_after
     except (LoginInvalidException, LoginForbiddenException):
         raise
     except Exception:
+        if complete:
+            return sightings, "Per node", 0
         # Missing clients are unknown, never disconnected on a failed sweep.
         return sightings, "Partial" if sightings else "Unavailable", 0
 
@@ -135,7 +149,7 @@ async def mesh_snapshot(api, *, discovery_only=False, previous=None):
                      parent_mac=parents.get(n.get("parent_device_id")), deco_model=n.get("device_model"),
                      firmware=n.get("software_ver"), internet=n.get("inet_status"),
                      signal_band5=signal.get("band5"), signal_band2_4=signal.get("band2_4"),
-                     backhaul_speed=n.get("backhual_speed"), bssid_5g=n.get("bssid_5g"))
+                     backhaul_speed=n.get("backhaul_speed", n.get("backhual_speed")), bssid_5g=n.get("bssid_5g"))
         devices[key]=dict(MacAddress=key, HostName=clean(n.get("custom_nickname") or n.get("nickname") or n.get("device_model")),
                           IpAddress=n.get("device_ip"), connected=active, attrs=attrs)
     readings["nodes"] = ("Online mesh nodes", len(online), None, {"total": len(devices)})
@@ -153,7 +167,7 @@ async def mesh_snapshot(api, *, discovery_only=False, previous=None):
     readings["coverage"] = ("Client location", coverage, None, {})
     for parent,r in sightings:
         key=mac(r.get("mac"))
-        if not key or key in devices or r.get("online") in (False, "offline", "0", "false"):
+        if not key or key in devices or not _online(r):
             continue
         link=r.get("connection_type")
         if key in clients:

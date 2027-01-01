@@ -188,3 +188,31 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             data = await observations.mesh_snapshot(SlowStats())
         self.assertEqual(data["station_count"], 1)
         self.assertNotIn("cpu_usage", data["readings"])
+
+    async def test_mesh_reconciles_successful_but_incomplete_lists(self):
+        extra = "10:00:00:00:00:04"
+
+        class Incomplete(Mesh):
+            async def async_list_clients(self, addr=None, **kw):
+                rows = await super().async_list_clients(addr)
+                if not addr:
+                    rows += [{"mac":extra, "name":"Tablet", "online":True},
+                             {"mac":"10:00:00:00:00:05", "online":"False"}]
+                return rows
+
+        data = await observations.mesh_snapshot(Incomplete())
+        self.assertEqual(data["station_count"], 2)
+        self.assertEqual(data["readings"]["coverage"][1], "Mixed")
+        self.assertEqual(data["stations"][2]["attrs"]["deco_mac"], SAT)
+        self.assertIsNone(data["stations"][3]["attrs"]["deco_mac"])
+
+    async def test_global_failure_keeps_locations(self):
+        class Local(Mesh):
+            async def async_list_clients(self, addr=None, **kw):
+                if not addr:
+                    raise TimeoutError
+                return await super().async_list_clients(addr)
+
+        data = await observations.mesh_snapshot(Local())
+        self.assertEqual(data["station_count"], 1)
+        self.assertEqual(data["stations"][-1]["attrs"]["deco_mac"], SAT)
