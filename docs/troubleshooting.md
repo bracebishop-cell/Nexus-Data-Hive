@@ -22,3 +22,9 @@ For [firmware reports](https://github.com/bracebishop-cell/Nexus-Data-Hive/issue
 For paired monitoring use Flow 1.5.0 and Hive 1.2.0 together. Restart Home Assistant after updating both. Check the individual source timestamps before checking the dashboard. Disable the separate Flow API login once Hive has your router.
 
 A missing ICMP reply can also mean the client is asleep or blocking ping. Check the recorded last reply and physical interface status separately. Source readings expire after 150 seconds for Deco and MikroTik or 300 seconds for Huawei.
+
+### Deco setup cancelled during client discovery
+
+Update Hive to 1.2.2 or later, restart Home Assistant and keep the existing entry. Pause competing Deco integrations or web sessions. Check Last successful poll and Client location. Per node means individual units responded. Mesh only means clients were returned without reliable location. Hive waits five minutes before trying individual nodes again. Partial or Unavailable means the scan was incomplete. The next regular poll retries.
+
+The main node list has a 15-second limit. Client discovery has a separate 12-second budget plus up to six seconds for a mesh-wide fallback. Optional diagnostics have six seconds. An external cancellation during shutdown or reload still stops the task. If the entry repeatedly fails before the node list loads, check the main unit's local address, authentication and certificate settings.

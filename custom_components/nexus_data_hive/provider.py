@@ -1,4 +1,5 @@
 """One local session per Hive config entry."""
+import asyncio
 from contextlib import suppress
 from urllib.parse import urlsplit
 
@@ -49,12 +50,15 @@ class Provider:
                 timeout_error_retries=0, timeout_seconds=10, tls_fingerprint=pin,
             )
         try:
-            return await mesh_snapshot(self.api)
+            return await mesh_snapshot(
+                self.api, discovery_only=previous is None, previous=previous
+            )
         except (LoginForbiddenException, LoginInvalidException):
             raise LoginFailed from None
 
     async def close(self):
         if self.api:
+            api, self.api = self.api, None
             with suppress(Exception):
-                await self.api.async_logout()
-            self.api = None
+                async with asyncio.timeout(2):
+                    await api.async_logout()

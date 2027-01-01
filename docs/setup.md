@@ -49,3 +49,7 @@ Hive 1.2.0 provides the monitoring session. Flow supplies the selected devices a
 ### Link checks
 
 Each check sends three pings. If none reply, Hive retries up to twice before publishing total loss. A local ICMP error stops retries. The last reply time applies to the current monitored path and resets when the automatic path changes.
+
+### Deco startup in 1.2.2
+
+The node list loads first. Client location shows Loading until the first background scan completes. Connected clients and traffic totals can be unknown during this time. The normal polling interval remains 45 seconds.

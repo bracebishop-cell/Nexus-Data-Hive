@@ -1,5 +1,6 @@
 """Nexus Data Hive, local network data collection."""
 
+import asyncio
 import logging
 from datetime import timedelta
 from time import time
@@ -79,11 +80,18 @@ async def async_setup_entry(hass, entry):
     coordinator = HiveCoordinator(hass, entry)
     try:
         await coordinator.async_config_entry_first_refresh()
+        entry.runtime_data = coordinator
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     except BaseException:
         await coordinator.provider.close()
         raise
-    entry.runtime_data = coordinator
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    if coordinator.provider.kind == "deco":
+        async def load_clients():
+            # Let setup return first. The coordinator serialises later refreshes.
+            await asyncio.sleep(1)
+            await coordinator.async_request_refresh()
+
+        entry.async_create_background_task(hass, load_clients(), "Hive Deco client discovery")
     return True
 
 

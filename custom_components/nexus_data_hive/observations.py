@@ -1,4 +1,5 @@
 """Normalise device reports. Do not infer presence from a DHCP lease alone."""
+import asyncio
 from datetime import datetime, timezone
 from math import isfinite
 from time import monotonic
@@ -80,8 +81,44 @@ def router_snapshot(tables, previous=None):
     return dict(result, router_tables=tables, sample=now)
 
 
-async def mesh_snapshot(api):
-    nodes = await api.async_list_devices()
+DECO_NODES_TIMEOUT = 15
+DECO_CLIENTS_TIMEOUT = 12
+DECO_GLOBAL_TIMEOUT = 6
+DECO_METRICS_TIMEOUT = 6
+
+
+async def _client_list(api, online, retry_after):
+    """Bound the entire sweep, including any internal session renewals."""
+    sightings = []
+    if monotonic() >= retry_after:
+        try:
+            async with asyncio.timeout(DECO_CLIENTS_TIMEOUT):
+                for node in online:
+                    rows = await api.async_list_clients(node["mac"], timeout_error_retries=0)
+                    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+                        raise ValueError("Invalid client list")
+                    sightings.extend((mac(node["mac"]), row) for row in rows)
+            return sightings, "Per node", 0
+        except (LoginInvalidException, LoginForbiddenException):
+            raise
+        except Exception:
+            retry_after = monotonic() + 300
+    try:
+        async with asyncio.timeout(DECO_GLOBAL_TIMEOUT):
+            rows = await api.async_list_clients(timeout_error_retries=0)
+            if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+                raise ValueError("Invalid mesh client list")
+            return [(None, row) for row in rows], "Mesh only", retry_after
+    except (LoginInvalidException, LoginForbiddenException):
+        raise
+    except Exception:
+        # Missing clients are unknown, never disconnected on a failed sweep.
+        return sightings, "Partial" if sightings else "Unavailable", 0
+
+
+async def mesh_snapshot(api, *, discovery_only=False, previous=None):
+    async with asyncio.timeout(DECO_NODES_TIMEOUT):
+        nodes = await api.async_list_devices()
     master = next(n for n in nodes if n.get("role")=="master" and mac(n.get("mac")))
     parents = {n["device_id"]:mac(n.get("mac")) for n in nodes if n.get("device_id")}
     devices, clients, readings = {}, {}, {}
@@ -101,19 +138,19 @@ async def mesh_snapshot(api):
                      backhaul_speed=n.get("backhual_speed"), bssid_5g=n.get("bssid_5g"))
         devices[key]=dict(MacAddress=key, HostName=clean(n.get("custom_nickname") or n.get("nickname") or n.get("device_model")),
                           IpAddress=n.get("device_ip"), connected=active, attrs=attrs)
-    complete=True
-    sightings=[]
-    for n in online:
-        try:
-            rows=await api.async_list_clients(n["mac"], timeout_error_retries=0)
-            sightings.extend((mac(n["mac"]),r) for r in rows)
-        except (LoginInvalidException, LoginForbiddenException):
-            raise
-        except Exception:
-            complete=False
-            break
-    if not complete:
-        sightings=[(None,r) for r in await api.async_list_clients()]
+    readings["nodes"] = ("Online mesh nodes", len(online), None, {"total": len(devices)})
+    out = snapshot(master.get("device_model"), master.get("software_ver"),
+                   readings, list(devices.values()), complete=False)
+    out.update(station_count=None, mac=mac(master["mac"]))
+    if discovery_only:
+        readings["coverage"] = ("Client location", "Loading", None, {})
+        return out
+
+    sightings, coverage, retry_after = await _client_list(
+        api, online, (previous or {}).get("retry_per_node", 0)
+    )
+    out["retry_per_node"] = retry_after
+    readings["coverage"] = ("Client location", coverage, None, {})
     for parent,r in sightings:
         key=mac(r.get("mac"))
         if not key or key in devices or r.get("online") in (False, "offline", "0", "false"):
@@ -129,12 +166,23 @@ async def mesh_snapshot(api):
         clients[key]=dict(MacAddress=key,HostName=clean(r.get("name")),IpAddress=r.get("ip"),
             attrs=dict(device_type="client", deco_mac=parent, connection_type=link, interface=r.get("interface"),
                        down_kilobytes_per_s=number(r.get("down_speed"),8), up_kilobytes_per_s=number(r.get("up_speed"),8)))
-    readings["nodes"]=("Online mesh nodes",len(online),None,{"total":len(devices)})
-    readings["coverage"]=("Client location","Per node" if complete else "Mesh only",None,{})
+    out["stations"].extend(clients.values())
+    if coverage in ("Partial", "Unavailable"):
+        return out
+    out.update(station_count=len(clients), tables=["wlan"])
     for direction in ("down","up"):
         rates=[r["attrs"][direction+"_kilobytes_per_s"] for r in clients.values()]
         if all(v is not None for v in rates):
             readings["total_"+direction]=("Client "+direction+"load",round(sum(rates)*.008,3),"Mbps",{})
+    try:
+        async with asyncio.timeout(DECO_METRICS_TIMEOUT):
+            await _optional_readings(api, readings)
+    except TimeoutError:
+        pass
+    return out
+
+
+async def _optional_readings(api, readings):
     try:
         perf=(await api.async_get_performance())["result"]
         for key,label in (("cpu_usage","CPU load"),("mem_usage","Memory usage")):
@@ -163,6 +211,3 @@ async def mesh_snapshot(api):
         raise
     except Exception:
         pass  # Wireless status is optional and never retained as raw configuration.
-    out=snapshot(master.get("device_model"),master.get("software_ver"),readings,list(devices.values())+list(clients.values()))
-    out.update(station_count=len(clients),mac=mac(master["mac"]))
-    return out

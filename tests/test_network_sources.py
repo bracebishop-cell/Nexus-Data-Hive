@@ -114,3 +114,77 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(inventory.source_snapshot(entry,co,1151)["stations"])
         entry.state = "not_loaded"
         self.assertFalse(inventory.source_snapshot(entry,co,1100)["router_tables"])
+
+    async def test_setup_only_reads_nodes(self):
+        from unittest.mock import AsyncMock
+        mesh = Mesh()
+        mesh.async_list_clients = AsyncMock()
+        mesh.async_get_performance = AsyncMock()
+        data = await observations.mesh_snapshot(mesh, discovery_only=True)
+        mesh.async_list_clients.assert_not_awaited()
+        mesh.async_get_performance.assert_not_awaited()
+        self.assertEqual(data["mac"], MASTER)
+        self.assertEqual(len(data["stations"]), 2)
+        self.assertIsNone(data["station_count"])
+        self.assertEqual(data["readings"]["coverage"][1], "Loading")
+        self.assertNotIn("wlan", data["tables"])
+
+    async def test_slow_satellite_fallback_and_cooldown(self):
+        import asyncio
+        from unittest.mock import patch
+        calls = []
+
+        class Slow(Mesh):
+            async def async_list_clients(self, addr=None, **kwargs):
+                calls.append(addr)
+                if addr == SAT:
+                    await asyncio.Event().wait()
+                return await super().async_list_clients(addr)
+
+        with patch.object(observations, "DECO_CLIENTS_TIMEOUT", .01):
+            mesh = Slow()
+            data = await observations.mesh_snapshot(mesh)
+            self.assertEqual(data["readings"]["coverage"][1], "Mesh only")
+            self.assertEqual(data["station_count"], 1)
+            self.assertIsNone(data["stations"][-1]["attrs"]["deco_mac"])
+            await observations.mesh_snapshot(mesh, previous=data)
+            self.assertEqual(calls, [MASTER, SAT, None, None])
+
+    async def test_both_client_reads_stall(self):
+        import asyncio
+        from unittest.mock import patch
+
+        class Stalled(Mesh):
+            async def async_list_clients(self, *args, **kwargs):
+                await asyncio.Event().wait()
+
+        with patch.multiple(observations, DECO_CLIENTS_TIMEOUT=.01, DECO_GLOBAL_TIMEOUT=.01):
+            data = await observations.mesh_snapshot(Stalled())
+        self.assertEqual(data["readings"]["coverage"][1], "Unavailable")
+        self.assertEqual(len(data["stations"]), 2)
+        self.assertIsNone(data["station_count"])
+        self.assertNotIn("wlan", data["tables"])
+        self.assertNotIn("total_down", data["readings"])
+
+    async def test_external_cancel_and_auth_are_not_converted_to_timeouts(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        for failure in (asyncio.CancelledError(), observations.LoginInvalidException(2)):
+            mesh = Mesh()
+            mesh.async_list_clients = AsyncMock(side_effect=failure)
+            with self.assertRaises(type(failure)):
+                await observations.mesh_snapshot(mesh)
+            mesh.async_list_clients.assert_awaited_once()
+
+    async def test_optional_timeout_preserves_clients(self):
+        import asyncio
+        from unittest.mock import patch
+
+        class SlowStats(Mesh):
+            async def async_get_performance(self):
+                await asyncio.Event().wait()
+
+        with patch.object(observations, "DECO_METRICS_TIMEOUT", .01):
+            data = await observations.mesh_snapshot(SlowStats())
+        self.assertEqual(data["station_count"], 1)
+        self.assertNotIn("cpu_usage", data["readings"])
