@@ -41,3 +41,7 @@ For a manual install, copy [the integration folder](../custom_components/nexus_d
 | Old automations stopped updating | Point them at the new entities. Keep the previous integration disabled until you have checked the replacement. |
 
 For [firmware reports](https://github.com/bracebishop-cell/Nexus-Data-Hive/issues/new/choose), include your model, firmware, operating mode and association state. Remove IP addresses, MAC addresses, SSIDs, serial numbers, passwords, cookies and tokens.
+
+## Shared monitoring with Nexus Flow 1.5.0
+
+Hive 1.2.0 provides the monitoring session. Flow supplies the selected devices and saved monitoring preferences. Existing choices for SNMP, DNS, link checks, WAN diagnostics and traffic exports are preserved. Optional services remain opt-in. The session follows the loaded Flow integration and ends when Flow unloads. The three vendor connections and combined inventory run independently of that session.

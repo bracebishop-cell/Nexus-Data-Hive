@@ -11,7 +11,10 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+
 from .inventory import inventory
+from .monitoring import NetworkSession
 from .reader import LoginFailed
 from .provider import LABELS, Provider
 
@@ -20,6 +23,9 @@ PLATFORMS = ["sensor", "device_tracker"]
 
 
 async def async_setup(hass, config):
+    hass.data["nexus_data_hive.monitoring.v1"] = NetworkSession
+    async_dispatcher_send(hass, "nexus_data_hive_ready")
+
     async def get_inventory(call):
         return inventory(hass.config_entries.async_entries(DOMAIN), time())
 

@@ -18,3 +18,5 @@ For [firmware reports](https://github.com/bracebishop-cell/Nexus-Data-Hive/issue
 - If RouterOS fails, confirm the IP, API service and read permissions. Ports 8728 and 8729 use different transports. Missing optional tables do not require enabling write access.
 - If Deco fails, use the main unit and the final URL. Pause other web sessions. Verify any HTTPS fingerprint independently. A mesh-only result means the firmware could not provide reliable per-node lists.
 - If a client appears twice, compare its MAC on both trackers. Run the combined inventory action to see a single record per MAC. Change saved automations manually when replacing vendor entities.
+
+For paired monitoring use Flow 1.5.0 and Hive 1.2.0 together. Restart Home Assistant after updating both. Check the individual source timestamps before checking the dashboard. Disable the separate Flow API login once Hive has your router.

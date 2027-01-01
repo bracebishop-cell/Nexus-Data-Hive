@@ -24,6 +24,8 @@
 
 ## Quick start
 
+Pair with Nexus Flow 1.5.0 for [shared monitoring](docs/setup.md#shared-monitoring-with-nexus-flow-150). Hive runs the network checks. Flow provides the interactive topology and settings.
+
 1. Open the HACS link above or add `https://github.com/bracebishop-cell/Nexus-Data-Hive` under **HACS → Custom repositories → Integration**.
 2. Download **Nexus Data Hive**. Pause other vendor integrations polling the same device to avoid competing web sessions.
 3. Restart Home Assistant and [add Nexus Data Hive](https://my.home-assistant.io/redirect/config_flow_start/?domain=nexus_data_hive).
