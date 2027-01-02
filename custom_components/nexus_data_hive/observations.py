@@ -90,7 +90,7 @@ def router_snapshot(tables, previous=None):
 
 
 DECO_NODES_TIMEOUT = 15
-DECO_CLIENTS_TIMEOUT = 12
+DECO_CLIENTS_TIMEOUT = 24
 DECO_GLOBAL_TIMEOUT = 6
 DECO_METRICS_TIMEOUT = 6
 
@@ -99,7 +99,7 @@ def _online(row):
     return str(row.get("online", True)).lower() not in ("offline", "0", "false", "disconnected")
 
 
-async def _client_list(api, online, retry_after):
+async def _client_list(api, online, retry_after, answered):
     """Bound the entire sweep, including any internal session renewals."""
     sightings = []
     complete = False
@@ -107,7 +107,7 @@ async def _client_list(api, online, retry_after):
         deadline = monotonic() + DECO_CLIENTS_TIMEOUT
         successes = 0
         for index, node in enumerate(online):
-            budget = (deadline - monotonic()) / (len(online) - index)
+            budget = min(8, deadline - monotonic())
             if budget <= 0:
                 break
             try:
@@ -116,13 +116,14 @@ async def _client_list(api, online, retry_after):
                 if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
                     continue
                 sightings.extend((mac(node["mac"]), row) for row in rows)
+                answered.add(mac(node["mac"]))
                 successes += 1
             except (LoginInvalidException, LoginForbiddenException):
                 raise
             except Exception:
                 continue
         complete = successes == len(online)
-        retry_after = 0 if complete or sightings else monotonic() + 300
+        retry_after = 0 if complete or sightings else monotonic() + 60
     try:
         async with asyncio.timeout(DECO_GLOBAL_TIMEOUT):
             rows = await api.async_list_clients(timeout_error_retries=0)
@@ -236,21 +237,55 @@ async def mesh_snapshot(api, *, discovery_only=False, previous=None):
         readings["coverage"] = ("Client location", "Loading", None, {})
         return out
 
+    previous = previous or {}
+    answered = set()
+    # A slow response must not starve the same satellites every cycle.
+    start = previous.get("node_cursor", 0) % len(online)
+    out["node_cursor"] = (start + 1) % len(online)
     sightings, coverage, retry_after = await _client_list(
-        api, online, (previous or {}).get("retry_per_node", 0)
+        api, online[start:] + online[:start], previous.get("retry_per_node", 0), answered
     )
     out["retry_per_node"] = retry_after
-    readings["coverage"] = ("Client location", coverage, None, {})
+    details = {"nodes_queried_successfully":len(answered), "nodes_online":len(online)}
+    readings["coverage"] = ("Client location", coverage, None, details)
+    radios = {}
+    for node in online:
+        for field in ("mac", "bssid_2g", "bssid_5g", "bssid_6g"):
+            if bssid := mac(node.get(field)):
+                radios.setdefault(bssid, set()).add(mac(node["mac"]))
+    prior = previous.get("locations", {})
+    locations = out["locations"] = {}
+    now = monotonic()
     for parent,r in _attachments(sightings):
         key=mac(r.get("mac"))
         if not key or key in devices or not _online(r):
             continue
         link=r.get("connection_type")
+        # Only use identifiers matching a unique active node in this mesh.
+        exact = set()
+        for field in ("deco_mac", "ap_mac", "bssid"):
+            exact.update(radios.get(mac(r.get(field)), ()))
+        if len(exact) == 1 and not parent and str(link).lower().startswith("band"):
+            parent = exact.pop()
+            r = dict(r, ambiguous=False)
+        if parent:
+            locations[key] = (parent, now, link)
+        elif key in prior and not r.get("ambiguous"):
+            old, stamp, medium = prior[key]
+            if (old not in answered and old in devices and devices[old]["connected"]
+                    and 0 <= now - stamp < 180 and (not link or medium == link)):
+                locations[key] = prior[key]
         clients[key]=dict(MacAddress=key,HostName=clean(r.get("name")),IpAddress=r.get("ip"),
             attrs=dict(device_type="client", deco_mac=parent, connection_type=link,
                        ap_conflict=bool(r.get("ambiguous")),
                        access_point=devices.get(parent, {}).get("HostName") if str(link).startswith("band") else None, interface=r.get("interface"),
                        down_kilobytes_per_s=number(r.get("down_speed"),8), up_kilobytes_per_s=number(r.get("up_speed"),8)))
+        if not parent and key in locations:
+            clients[key]["attrs"]["previous_node"] = locations[key][0]
+            clients[key]["attrs"]["previous_age"] = int(now - locations[key][1])
+    details.update(located=sum(bool(c["attrs"]["deco_mac"]) for c in clients.values()),
+                   last_known=sum("previous_node" in c["attrs"] for c in clients.values()),
+                   total_clients=len(clients))
     out["stations"].extend(clients.values())
     if coverage in ("Partial", "Unavailable"):
         return out

@@ -65,3 +65,7 @@ Hive 1.3.0 enables local ARP checks for existing and new MikroTik entries. Use R
 The Active ARP checks sensor reports attempts, matching replies and recent confirmations. RouterOS ping requires test permission, which also allows other diagnostic tools. Keep passive monitoring if the account must remain restricted. Hive never changes account permissions.
 
 With Flow 1.7.0, open Devices to see the reporting Deco, Huawei AP or MikroTik radio. The get_inventory action includes association, associations, ap_conflict and arp_reply_age when applicable. A radio interface name alone does not identify a physical access point.
+
+### Deco client locations
+
+The Client location sensor includes counts of responding nodes, currently located clients and previous locations. Hive rotates the first node queried each cycle. A unique radio identifier in a mesh-wide wireless response can resolve a missing node.

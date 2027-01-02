@@ -36,3 +36,5 @@ Mixed coverage means several lists contributed. When multiple radios report the 
 ### Presence and roaming
 
 Idle means there are no uncertain neighbours eligible for ARP. Permission denied or Unavailable pauses active requests for five minutes while passive polling continues. ARP can confirm local presence but cannot identify a wireless access point. A mesh-wide client list may lack location. Conflicting AP reports can occur during roaming. Wait for the next successful node polls before assigning a manual path.
+
+A previous node is reported separately for up to three minutes when a client remains in the mesh list but that node did not answer. A new attachment replaces it immediately. Check nodes_queried_successfully against nodes_online in the Client location sensor.

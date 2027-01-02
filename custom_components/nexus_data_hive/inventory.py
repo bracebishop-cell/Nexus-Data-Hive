@@ -66,6 +66,10 @@ def inventory(entries, now):
                 "connection":attrs.get("connection_type") or item.get("Band"),
                 "port":attrs.get("bridge_port"), "signal":item.get("Rssi"),
                 "access_point":ap["mac"] if ap else None,
+                "mesh":view["mac"] if kind == "deco" and attrs.get("device_type") == "client" else None,
+                "node":attrs.get("deco_mac"),
+                "last_node":attrs.get("previous_node"),
+                "last_age":attrs.get("previous_age", 0) + (view["age"] or 0),
             })
     for row in devices.values():
         reports = row.get("associations", [])

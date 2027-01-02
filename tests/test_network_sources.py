@@ -298,3 +298,43 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("association", client())
         data["stations"][-1]["attrs"]["connection_type"]="wired"
         self.assertEqual(client()["association"]["source"],"Huawei")
+
+    async def test_short_lived_last_node_and_roaming(self):
+        class Roaming(Mesh):
+            failed = True
+            async def async_list_clients(self, addr=None, **kw):
+                if addr == SAT:
+                    raise TimeoutError
+                if addr == MASTER and not self.failed:
+                    return await super().async_list_clients(None)
+                return await super().async_list_clients(addr)
+
+        first = await observations.mesh_snapshot(Mesh())
+        mesh = Roaming()
+        second = await observations.mesh_snapshot(mesh,previous=first)
+        attrs = second["stations"][-1]["attrs"]
+        self.assertIsNone(attrs["deco_mac"])
+        self.assertEqual(attrs["previous_node"], SAT)
+        self.assertEqual(second["readings"]["coverage"][3]["last_known"],1)
+        first["locations"][CLIENT] = (SAT,observations.monotonic()-190,"band5")
+        expired = await observations.mesh_snapshot(mesh,previous=first)
+        self.assertNotIn("previous_node", expired["stations"][-1]["attrs"])
+        mesh.failed = False
+        second["retry_per_node"] = 0
+        moved = await observations.mesh_snapshot(mesh,previous=second)
+        self.assertEqual(moved["stations"][-1]["attrs"]["deco_mac"],MASTER)
+        self.assertNotIn("previous_node", moved["stations"][-1]["attrs"])
+
+    async def test_mesh_wide_bssid(self):
+        class Radios(Mesh):
+            async def async_list_devices(self):
+                nodes = await super().async_list_devices()
+                nodes[1]["bssid_5g"] = "02:00:00:00:00:91"
+                return nodes
+            async def async_list_clients(self, addr=None, **kw):
+                if addr:
+                    return []
+                return [{"mac":CLIENT, "bssid":"02-00-00-00-00-91","connection_type":"band5"}]
+
+        snap = await observations.mesh_snapshot(Radios())
+        self.assertEqual(snap["stations"][-1]["attrs"]["deco_mac"], SAT)
