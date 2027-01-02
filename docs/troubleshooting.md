@@ -32,3 +32,7 @@ The main node list has a 15-second limit. Client discovery has a separate 12-sec
 ### Missing client locations
 
 Mixed coverage means several lists contributed. When multiple radios report the same client with equal confidence, Hive leaves its location unknown until they agree. Check again after the next poll.
+
+### Presence and roaming
+
+Idle means there are no uncertain neighbours eligible for ARP. Permission denied or Unavailable pauses active requests for five minutes while passive polling continues. ARP can confirm local presence but cannot identify a wireless access point. A mesh-wide client list may lack location. Conflicting AP reports can occur during roaming. Wait for the next successful node polls before assigning a manual path.

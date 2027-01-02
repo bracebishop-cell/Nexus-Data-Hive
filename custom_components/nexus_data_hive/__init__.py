@@ -27,8 +27,13 @@ async def async_setup(hass, config):
     hass.data["nexus_data_hive.monitoring.v1"] = NetworkSession
     async_dispatcher_send(hass, "nexus_data_hive_ready")
 
+    def current_inventory(now):
+        return inventory(hass.config_entries.async_entries(DOMAIN), now)
+
+    hass.data["nexus_data_hive.inventory.v1"] = current_inventory
+
     async def get_inventory(call):
-        return inventory(hass.config_entries.async_entries(DOMAIN), time())
+        return current_inventory(time())
 
     async_register_admin_service(
         hass, DOMAIN, "get_inventory", get_inventory, supports_response=SupportsResponse.ONLY

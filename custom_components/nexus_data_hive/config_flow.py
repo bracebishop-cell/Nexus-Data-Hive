@@ -116,7 +116,8 @@ class NexusDataHiveFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     vol.Required(
                         "username", default=prev.get("username", "admin")
                     ): vol.All(str, vol.Length(min=1)),
-                    **({vol.Required("plain_api", default=prev.get("plain_api", False)): bool}
+                    **({vol.Required("plain_api", default=prev.get("plain_api", False)): bool,
+                        vol.Required("active_arp", default=prev.get("active_arp", True)): bool}
                        if kind == "mikrotik" else {}),
                     **({vol.Optional("fingerprint", default=prev.get("fingerprint", "")): str}
                        if kind == "deco" else {}),

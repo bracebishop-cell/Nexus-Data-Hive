@@ -42,10 +42,35 @@ def inventory(entries, now):
                 if value and value not in row[field]:
                     row[field].append(value)
             attrs = item.get("attrs", {})
+            link = str(attrs.get("connection_type") or "").lower()
+            ap = None
+            radio = attrs.get("radio_interface")
+            if kind == "huawei":
+                ap = {"name":entry.title, "mac":mac(view["mac"] or entry.data.get("ap_mac")),
+                      "source":"Huawei", "key":entry.data.get("map_id") or entry.entry_id}
+            elif kind == "deco" and attrs.get("deco_mac") and (
+                    link.startswith("band") or link in ("wifi", "wireless", "wi-fi")):
+                ap = {"name":attrs.get("access_point"), "mac":mac(attrs["deco_mac"]),
+                      "source":"Deco", "key":attrs["deco_mac"]}
+            elif kind == "mikrotik" and radio:
+                ap = {"name":str(radio), "mac":None, "source":"MikroTik radio",
+                      "key":entry.entry_id + "/" + str(radio)}
+            if ap:
+                row.setdefault("associations", []).append(ap)
+            if attrs.get("ap_conflict"):
+                row["ap_conflict"] = True
+            if attrs.get("arp_reply_age") is not None:
+                row["arp_reply_age"] = int(attrs["arp_reply_age"]) + (view["age"] or 0)
             row["observations"].append({
                 "entry_id":entry.entry_id, "provider":kind,
                 "connection":attrs.get("connection_type") or item.get("Band"),
                 "port":attrs.get("bridge_port"), "signal":item.get("Rssi"),
-                "access_point":view["mac"] if kind == "huawei" else attrs.get("deco_mac") or attrs.get("parent_mac"),
+                "access_point":ap["mac"] if ap else None,
             })
+    for row in devices.values():
+        reports = row.get("associations", [])
+        if len({a["mac"] or a["key"] for a in reports}) > 1:
+            row["ap_conflict"] = True
+        if reports and not row.get("ap_conflict"):
+            row["association"] = reports[0]
     return {"sources":sources, "device_count":len(devices), "devices":list(devices.values())}

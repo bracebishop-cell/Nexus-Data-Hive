@@ -1,4 +1,4 @@
-"""Optional local RouterOS API reader. No writes or remote commands."""
+"""Optional local RouterOS API reader. No configuration writes."""
 
 import ssl
 from functools import partial
@@ -102,7 +102,7 @@ def plain_host(host):
     )
 
 
-def fetch(options):
+def fetch(options, presence=None):
     from librouteros import connect
     from librouteros.exceptions import MultiTrapError, TrapError
 
@@ -163,6 +163,8 @@ def fetch(options):
                             )
                 except (TrapError, MultiTrapError):
                     continue
+        if presence is not None:
+            tables["arp_checks"] = presence.check(api, tables, host)
         return tables
     finally:
         api.close()

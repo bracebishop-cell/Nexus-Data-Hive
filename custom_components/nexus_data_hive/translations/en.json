@@ -9,6 +9,7 @@
           "host": "Private IPv4 address or web URL",
           "username": "Username",
           "password": "Password",
+          "active_arp": "Check uncertain local clients with RouterOS ARP ping",
           "plain_api": "Use unencrypted RouterOS API on port 8728 (trusted LAN only)",
           "fingerprint": "HTTPS certificate SHA-256 fingerprint (optional)"
         }
@@ -20,6 +21,7 @@
           "host": "Private IPv4 address or web URL",
           "username": "Username",
           "password": "Password",
+          "active_arp": "Check uncertain local clients with RouterOS ARP ping",
           "plain_api": "Use unencrypted RouterOS API on port 8728 (trusted LAN only)",
           "fingerprint": "HTTPS certificate SHA-256 fingerprint (optional)"
         }
@@ -58,6 +60,7 @@
           "host": "Private IPv4 address or web URL",
           "username": "Username",
           "password": "Password",
+          "active_arp": "Check uncertain local clients with RouterOS ARP ping",
           "plain_api": "Use unencrypted RouterOS API on port 8728 (trusted LAN only)"
         }
       }

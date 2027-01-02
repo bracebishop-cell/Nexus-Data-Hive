@@ -11,6 +11,7 @@ from .deco.tls import normalize_tls_fingerprint
 from .reader import endpoint, LoginFailed, read
 from .observations import mesh_snapshot, router_snapshot
 from .routeros import fetch, plain_host
+from .presence import Presence
 
 LABELS = {"huawei":"Huawei / TD Tech", "deco":"TP-Link Deco", "mikrotik":"MikroTik"}
 
@@ -35,12 +36,15 @@ class Provider:
         self.data = data
         self.kind = data.get("provider", "huawei")
         self.api = None
+        self.presence = Presence() if data.get('active_arp', True) else None
 
     async def poll(self, previous=None):
         if self.kind == "huawei":
             return await self.hass.async_add_executor_job(read, self.data)
         if self.kind == "mikrotik":
-            tables = await self.hass.async_add_executor_job(fetch, self.data)
+            tables = await self.hass.async_add_executor_job(fetch, self.data, self.presence if previous else None)
+            if self.presence is None:
+                tables["arp_checks"] = {"state":"Disabled"}
             return router_snapshot(tables, previous)
         if self.api is None:
             pin = self.data.get("fingerprint") or None

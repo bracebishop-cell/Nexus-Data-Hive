@@ -57,3 +57,11 @@ The node list loads first. Client location shows Loading until the first backgro
 ### Client discovery
 
 Allow the first background poll to finish after setup. Hive combines individual Deco responses with mesh-wide observations. RouterOS CAPsMAN registration data is optional and read-only.
+
+### Active ARP and wireless associations
+
+Hive 1.3.0 enables local ARP checks for existing and new MikroTik entries. Use Reconfigure to turn them off. The first poll is passive. Later polls check up to 12 uncertain private IPv4 neighbours on their recorded interfaces, rotating through the list. No subnet sweep runs. Hive sends one ARP request per eligible target and accepts only the expected MAC. A recent reply can cover a missed poll for up to two minutes. The router configuration is unchanged.
+
+The Active ARP checks sensor reports attempts, matching replies and recent confirmations. RouterOS ping requires test permission, which also allows other diagnostic tools. Keep passive monitoring if the account must remain restricted. Hive never changes account permissions.
+
+With Flow 1.7.0, open Devices to see the reporting Deco, Huawei AP or MikroTik radio. The get_inventory action includes association, associations, ap_conflict and arp_reply_age when applicable. A radio interface name alone does not identify a physical access point.

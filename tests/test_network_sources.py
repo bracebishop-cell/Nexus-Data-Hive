@@ -246,3 +246,55 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         snap = observations.router_snapshot({"resource":[{}], "capsman":[
             {"mac-address":CLIENT, "interface":"cap1", "rx-signal":-55}]})
         self.assertEqual(snap["stations"][0]["Rssi"], -55)
+
+    def test_arp_presence(self):
+        from hive_fixture.presence import Presence
+        from unittest.mock import Mock, patch
+        ip = "192.168.1.21"
+        row = {"mac-address":CLIENT,"address":ip,"interface":"bridge","status":"stale"}
+        tables = {"resource":[{}],"arp":[row]}
+        probe = Presence()
+        api = Mock(return_value=[{"host":CLIENT.upper(), "time":"1ms"}])
+        with patch("hive_fixture.presence.monotonic", return_value=10):
+            checks = probe.check(api, tables, "192.168.1.1")
+        api.assert_called_once_with("/ping",address=ip,interface="bridge",count=1,
+                                    interval="250ms",**{"arp-ping":"yes"})
+        snapshot = observations.router_snapshot(dict(tables,arp_checks=checks))
+        self.assertEqual(snapshot["stations"][0]["attrs"]["arp_reply_age"],0)
+        api.return_value = [{"status":"timeout"}]
+        for at, expected in [(55,1),(140,0)]:
+            with patch("hive_fixture.presence.monotonic", return_value=at):
+                self.assertEqual(probe.check(api,tables,"192.168.1.1")["recent"],expected)
+        api.return_value = [{"host":MASTER,"time":"1ms"}]
+        self.assertFalse(probe.check(api,tables,"192.168.1.1")["verified"])
+
+    def test_targets_and_permission_backoff(self):
+        from hive_fixture.presence import Presence, candidates
+        from unittest.mock import Mock
+        row = {"mac-address":CLIENT,"address":"192.168.1.20","interface":"bridge"}
+        for rows in ([row,dict(row,**{"mac-address":MASTER})], [dict(row,address="8.8.8.8")],
+                     [dict(row,status="reachable")], [dict(row,interface="")]):
+            self.assertFalse(candidates({"arp":rows},"192.168.1.1"))
+        probe = Presence()
+        api = Mock(side_effect=PermissionError("not enough permissions"))
+        for _ in range(2):
+            state = probe.check(api,{"arp":[row]},"192.168.1.1")
+            self.assertEqual(state["state"],"Permission denied")
+        api.assert_called_once()
+
+    async def test_inventory_associations(self):
+        data = await observations.mesh_snapshot(Mesh())
+        data["polled_at"] = datetime.fromtimestamp(1000, timezone.utc)
+        def entry(kind, data):
+            return Box(entry_id=kind, title=kind, data={"provider":kind},
+                       runtime_data=Box(last_update_success=True,data=data))
+        entries = [entry("deco",data)]
+        def client():
+            return next(d for d in inventory.inventory(entries,1010)["devices"] if d["mac"] == CLIENT)
+        self.assertEqual(client()["association"]["mac"], SAT)
+        entries.append(entry("huawei",{"mac":MASTER,"polled_at":data["polled_at"],
+                                       "stations":[{"MacAddress":CLIENT}]}))
+        self.assertTrue(client()["ap_conflict"])
+        self.assertNotIn("association", client())
+        data["stations"][-1]["attrs"]["connection_type"]="wired"
+        self.assertEqual(client()["association"]["source"],"Huawei")

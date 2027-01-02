@@ -68,13 +68,21 @@ def router_snapshot(tables, previous=None):
             status = {"leases":"bound","containers":"running","netwatch":"down"}.get(table)
             add(table, label, sum(1 for r in tables[table] if not routeros.yes(r.get("disabled"))
                                   and (not status or r.get("status")==status)))
+    checks = tables.pop("arp_checks", {"state":"Starting"})
+    verified = checks.pop("verified", {})
+    add("active_arp", "Active ARP checks", checks["state"], None, checks)
     stations=[]
     for address, h in routeros.normalize(tables).items():
-        if h.get("online") or h.get("bridge_port"):
+        if address in verified:
+            h["sources"].append("ARP reply")
+        if address in verified or h.get("online") or h.get("bridge_port"):
             stations.append(dict(MacAddress=mac(address), HostName=h.get("hostname"), IpAddress=h.get("ip"),
                                  Rssi=h.get("signal"), Evidence=", ".join(h["sources"]),
                                  attrs={"interface":h.get("wifi") or h.get("bridge_port") or h.get("arp_interface"),
                                         "connection_type":"Wi-Fi" if h.get("wifi") else None,
+                                        "arp_reply_age":verified.get(address),
+                                        "radio_interface":h.get("wifi"),
+                                        "radio_source":next((s for s in ("capsman","wifi","wireless") if s in h["sources"]), None),
                                         "bridge_port":h.get("bridge_port"),"vlan":h.get("vlan")}))
     result=snapshot(system.get("board-name"),system.get("version"),readings,stations,
                     any(k in tables for k in ("bridge","arp","wifi","wireless","capsman")))
@@ -190,6 +198,7 @@ def _attachments(sightings):
         parent, row = min(winners, key=lambda item: item[0] or "")
         if len({p for p, _ in winners}) > 1:
             parent, row = None, row.copy()
+            row["ambiguous"] = True
             for field in ("connection_type", "interface"):
                 if any(r.get(field) != row.get(field) for _, r in winners):
                     row.pop(field, None)
@@ -238,7 +247,9 @@ async def mesh_snapshot(api, *, discovery_only=False, previous=None):
             continue
         link=r.get("connection_type")
         clients[key]=dict(MacAddress=key,HostName=clean(r.get("name")),IpAddress=r.get("ip"),
-            attrs=dict(device_type="client", deco_mac=parent, connection_type=link, interface=r.get("interface"),
+            attrs=dict(device_type="client", deco_mac=parent, connection_type=link,
+                       ap_conflict=bool(r.get("ambiguous")),
+                       access_point=devices.get(parent, {}).get("HostName") if str(link).startswith("band") else None, interface=r.get("interface"),
                        down_kilobytes_per_s=number(r.get("down_speed"),8), up_kilobytes_per_s=number(r.get("up_speed"),8)))
     out["stations"].extend(clients.values())
     if coverage in ("Partial", "Unavailable"):
